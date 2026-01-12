@@ -1,0 +1,632 @@
+---
+title: "Actividad Data Driven Security"
+subtitle: "Web Scraping y Visualización de Datos"
+author: "Celeste fernandez"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width = 10,
+  fig.height = 6
+)
+```
+
+# Introducción
+
+Esta práctica aborda el **web scraping** con R para extraer y analizar enlaces de una página web. La página objetivo es [MediaWiki](https://www.mediawiki.org/wiki/MediaWiki).
+
+**Objetivos:**
+
+1. Descargar y parsear una página web
+2. Extraer título y enlaces
+3. Verificar el estado de cada enlace
+4. Visualizar los datos con gráficos
+
+---
+
+# 1. Configuración del Entorno
+
+## 1.1 Carga de Librerías
+
+Necesitamos estas librerías:
+
+- **httr**: Para hacer peticiones HTTP (GET, HEAD)
+- **XML**: Para parsear HTML/XML y usar XPath
+- **ggplot2**: Para crear gráficos elegantes
+- **dplyr**: Para manipulación de datos
+- **gridExtra**: Para combinar múltiples gráficos
+
+```{r librerias}
+# Instalar si no están disponibles
+packages <- c("httr", "XML", "ggplot2", "dplyr", "gridExtra", "knitr")
+installed <- packages %in% rownames(installed.packages())
+if (any(!installed)) {
+  install.packages(packages[!installed])
+}
+
+# Cargar librerías
+library(httr)
+library(XML)
+library(ggplot2)
+library(dplyr)
+library(gridExtra)
+library(knitr)
+```
+
+## 1.2 Variables de Configuración
+
+```{r configuracion}
+# URL de la página a analizar (según el enunciado)
+URL_PAGINA <- "https://www.mediawiki.org/wiki/MediaWiki"
+
+# Dominio base para construir URLs absolutas desde relativas
+DOMINIO_BASE <- "https://www.mediawiki.org"
+
+# Tiempo de espera entre peticiones (para no saturar el servidor)
+TIEMPO_ESPERA <- 0.3
+```
+
+---
+
+# 2. Pregunta 1: Web Scraping
+
+## 2.1 Paso 1 - Descargar la Página Web
+
+Usamos `GET()` de httr para descargar la página y `htmlParse()` de XML para convertirla en un formato analizable.
+
+```{r paso1-descarga}
+# === PASO 1: Descargar la página web ===
+
+# Realizar petición GET
+cat("📥 Descargando página:", URL_PAGINA, "\n")
+respuesta <- GET(URL_PAGINA)
+
+# Verificar código de estado
+codigo_estado <- status_code(respuesta)
+cat("   Status code:", codigo_estado, "\n")
+
+if (codigo_estado == 200) {
+  cat("   ✅ Descarga exitosa\n")
+} else {
+  cat("   ❌ Error en la descarga\n")
+}
+
+# Obtener contenido HTML como texto
+contenido_html <- content(respuesta, as = "text", encoding = "UTF-8")
+
+# Parsear HTML a formato XML (para usar XPath)
+documento <- htmlParse(contenido_html, encoding = "UTF-8")
+
+cat("   ✅ Documento HTML parseado correctamente\n")
+```
+
+**Explicación:**
+
+- `GET(url)`: Descarga el contenido de la URL
+- `status_code()`: Obtiene el código HTTP (200 = OK)
+- `content(..., as = "text")`: Extrae el contenido como texto
+- `htmlParse()`: Convierte HTML a estructura XML navegable
+
+---
+
+## 2.2 Paso 2 - Extraer el Título de la Página
+
+Usamos **XPath** para buscar el elemento `<title>` dentro del HTML.
+
+```{r paso2-titulo}
+# === PASO 2: Extraer el título ===
+
+# XPath "//title" busca cualquier elemento <title> en el documento
+titulo <- xpathSApply(documento, "//title", xmlValue)
+
+cat("\n")
+cat("════════════════════════════════════════════════════════════\n")
+cat("📌 TÍTULO DE LA PÁGINA\n")
+cat("════════════════════════════════════════════════════════════\n")
+cat("   ", titulo, "\n")
+cat("════════════════════════════════════════════════════════════\n")
+```
+
+**Explicación:**
+
+- `xpathSApply()`: Aplica una expresión XPath al documento
+- `"//title"`: XPath que busca elementos `<title>` en cualquier nivel
+- `xmlValue`: Extrae el texto contenido en el elemento
+
+---
+
+## 2.3 Paso 3 - Extraer Todos los Enlaces
+
+Los enlaces en HTML son elementos `<a>` con atributo `href`. Extraemos ambos: el texto visible y la URL destino.
+
+```{r paso3-enlaces}
+# === PASO 3: Extraer enlaces ===
+
+# Extraer el TEXTO de cada enlace (lo que ve el usuario)
+textos_enlaces <- xpathSApply(documento, "//a", xmlValue)
+
+# Extraer la URL de cada enlace (atributo href)
+urls_enlaces <- xpathSApply(documento, "//a", xmlGetAttr, "href")
+
+# Algunos enlaces pueden no tener href (retorna NULL)
+# Identificar cuáles son NULL
+valores_nulos <- sapply(urls_enlaces, is.null)
+cat("📊 Enlaces sin URL (NULL):", sum(valores_nulos), "\n")
+
+# Reemplazar NULL por NA para poder trabajar con vectores
+urls_enlaces[valores_nulos] <- NA
+
+# Convertir de lista a vector
+urls_enlaces <- unlist(urls_enlaces)
+textos_enlaces <- unlist(textos_enlaces)
+
+# Limpiar textos (quitar espacios extra y saltos de línea)
+textos_enlaces <- trimws(gsub("\\s+", " ", textos_enlaces))
+
+# Mostrar estadísticas
+cat("\n")
+cat("════════════════════════════════════════════════════════════\n")
+cat("📊 ESTADÍSTICAS DE ENLACES\n")
+cat("════════════════════════════════════════════════════════════\n")
+cat("   Total enlaces encontrados:", length(urls_enlaces), "\n")
+cat("   Con URL válida:", sum(!is.na(urls_enlaces)), "\n")
+cat("   Sin URL (NA):", sum(is.na(urls_enlaces)), "\n")
+cat("════════════════════════════════════════════════════════════\n")
+
+# Mostrar algunos ejemplos
+cat("\n📋 Primeros 5 enlaces:\n")
+for (i in 1:min(5, length(urls_enlaces))) {
+  cat("   ", i, ". [", substr(textos_enlaces[i], 1, 30), "] -> ", 
+      substr(urls_enlaces[i], 1, 50), "\n", sep = "")
+}
+```
+
+**Explicación:**
+
+- `"//a"`: XPath para todos los elementos de enlace
+- `xmlGetAttr, "href"`: Extrae el atributo href
+- Tratamos los NULL porque R no puede crear vectores con NULL
+
+---
+
+## 2.4 Paso 4 - Crear Tabla con Frecuencias
+
+Contamos cuántas veces aparece cada URL usando `table()`.
+
+```{r paso4-tabla}
+# === PASO 4: Crear tabla de frecuencias ===
+
+# Crear data frame inicial
+df_enlaces <- data.frame(
+  texto = textos_enlaces,
+  url = urls_enlaces,
+  stringsAsFactors = FALSE
+)
+
+# Contar frecuencia de cada URL con table()
+frecuencias <- as.data.frame(table(df_enlaces$url, useNA = "ifany"))
+names(frecuencias) <- c("url", "veces_visto")
+
+# Unir frecuencias al data frame principal
+df_enlaces <- merge(df_enlaces, frecuencias, by = "url", all.x = TRUE)
+
+# Reordenar columnas
+df_enlaces <- df_enlaces[, c("texto", "url", "veces_visto")]
+
+cat("📊 Tabla de enlaces (primeros 10):\n\n")
+kable(head(df_enlaces, 10))
+```
+
+---
+
+## 2.5 Paso 5 - Verificar Estado de Cada Enlace
+
+### 2.5.1 Funciones Auxiliares
+
+Primero creamos funciones para normalizar URLs y verificar su estado.
+
+```{r paso5-funciones}
+# === FUNCIONES AUXILIARES ===
+
+# Función para normalizar URLs (convertir relativas a absolutas)
+normalizar_url <- function(url, dominio_base) {
+  # Si es NA o vacío, retornar NA
+  if (is.na(url) || url == "") return(NA)
+  
+  # Si ya es absoluta (empieza con http:// o https://)
+  if (grepl("^https?://", url)) return(url)
+  
+  # Si empieza con // (protocolo relativo)
+  if (grepl("^//", url)) return(paste0("https:", url))
+  
+  # Si empieza con / (relativa al dominio)
+  if (grepl("^/", url)) return(paste0(dominio_base, url))
+  
+  # Si empieza con # (ancla en la misma página)
+  if (grepl("^#", url)) return(paste0(URL_PAGINA, url))
+  
+  # Otro caso: relativa al path actual
+  return(paste0(dominio_base, "/", url))
+}
+
+# Función para verificar si una URL está activa
+verificar_url <- function(url, timeout_seg = 5) {
+  if (is.na(url)) return(NA)
+  
+  tryCatch({
+    # HEAD es más eficiente que GET (solo headers)
+    resp <- HEAD(url, timeout(timeout_seg))
+    return(status_code(resp))
+  }, error = function(e) {
+    return(999)  # Código para error de conexión
+  })
+}
+
+# Función para clasificar tipo de URL
+clasificar_url <- function(url) {
+  if (is.na(url)) return("Sin URL")
+  if (grepl("^https?://", url) || grepl("^//", url)) return("Absoluta")
+  return("Relativa")
+}
+
+# Función para determinar si es enlace externo
+es_externo <- function(url, dominio_base) {
+  if (is.na(url)) return(NA)
+  url_norm <- normalizar_url(url, dominio_base)
+  if (is.na(url_norm)) return(NA)
+  return(!grepl(dominio_base, url_norm, fixed = TRUE))
+}
+```
+
+### 2.5.2 Clasificar y Normalizar URLs
+
+```{r paso5-clasificar}
+# Añadir clasificaciones al data frame
+df_enlaces$tipo_url <- sapply(df_enlaces$url, clasificar_url)
+df_enlaces$url_normalizada <- sapply(df_enlaces$url, normalizar_url, 
+                                      dominio_base = DOMINIO_BASE)
+df_enlaces$es_externo <- sapply(df_enlaces$url, es_externo, 
+                                 dominio_base = DOMINIO_BASE)
+
+# Mostrar distribución
+cat("📊 Distribución por tipo de URL:\n")
+print(table(df_enlaces$tipo_url))
+
+cat("\n📊 Distribución Interno/Externo:\n")
+print(table(df_enlaces$es_externo, useNA = "ifany"))
+```
+
+### 2.5.3 Verificar Estados HTTP
+
+```{r paso5-verificar, cache=TRUE}
+# === VERIFICAR ESTADO DE URLS ===
+# NOTA: Esto puede tardar varios minutos. 
+# Usamos cache=TRUE para no repetir al re-renderizar
+
+cat("🔍 Verificando estado de enlaces...\n")
+cat("   (Este proceso puede tardar varios minutos)\n\n")
+
+# Obtener URLs únicas para no repetir peticiones
+urls_unicas <- unique(df_enlaces$url_normalizada)
+urls_unicas <- urls_unicas[!is.na(urls_unicas)]
+cat("   URLs únicas a verificar:", length(urls_unicas), "\n")
+
+# Limitar a 100 URLs para no tardar demasiado
+MAX_URLS <- 100
+urls_verificar <- head(urls_unicas, MAX_URLS)
+cat("   Verificando primeras", length(urls_verificar), "URLs...\n\n")
+
+# Verificar cada URL
+estados <- numeric(length(urls_verificar))
+for (i in seq_along(urls_verificar)) {
+  estados[i] <- verificar_url(urls_verificar[i])
+  Sys.sleep(TIEMPO_ESPERA)  # Pausa para no saturar servidor
+  
+  # Mostrar progreso cada 20 URLs
+  if (i %% 20 == 0) {
+    cat("   Progreso:", i, "/", length(urls_verificar), "\n")
+  }
+}
+
+# Crear data frame con resultados
+df_estados <- data.frame(
+  url_normalizada = urls_verificar,
+  estado = estados,
+  stringsAsFactors = FALSE
+)
+
+# Unir al data frame principal
+df_enlaces <- merge(df_enlaces, df_estados, by = "url_normalizada", all.x = TRUE)
+
+cat("\n   ✅ Verificación completada\n")
+```
+
+### 2.5.4 Resumen de Estados
+
+```{r paso5-resumen}
+cat("\n")
+cat("════════════════════════════════════════════════════════════\n")
+cat("📊 RESUMEN DE ESTADOS HTTP\n")
+cat("════════════════════════════════════════════════════════════\n")
+print(table(df_enlaces$estado, useNA = "ifany"))
+cat("\n")
+cat("Interpretación de códigos:\n")
+cat("   200: OK - Enlace activo\n")
+cat("   301/302: Redirección\n")
+cat("   403: Acceso prohibido\n")
+cat("   404: No encontrado\n")
+cat("   999: Error de conexión\n")
+cat("   NA: No verificado\n")
+cat("════════════════════════════════════════════════════════════\n")
+```
+
+---
+
+## 2.6 Tabla Final de Resultados
+
+```{r tabla-final}
+# Preparar tabla final
+df_resultado <- df_enlaces[, c("texto", "url", "veces_visto", "estado", 
+                                "tipo_url", "es_externo")]
+names(df_resultado) <- c("Texto", "URL", "Veces", "Estado", "Tipo", "Externo")
+
+# Mostrar primeros 20 resultados
+cat("📋 TABLA DE RESULTADOS (primeros 20):\n\n")
+kable(head(df_resultado, 20))
+```
+
+---
+
+# 3. Pregunta 2: Visualización de Datos
+
+## 3.1 Preparación de Datos
+
+```{r prep-graficos}
+# Filtrar datos válidos para gráficos
+df_graf <- df_resultado[!is.na(df_resultado$URL), ]
+
+# Asegurar que las variables categóricas están correctas
+df_graf$Tipo <- factor(df_graf$Tipo, levels = c("Absoluta", "Relativa", "Sin URL"))
+df_graf$Destino <- ifelse(df_graf$Externo == TRUE, "Externo", "Interno")
+df_graf$Destino[is.na(df_graf$Destino)] <- "Interno"
+df_graf$Destino <- factor(df_graf$Destino)
+
+cat("📊 Datos preparados:\n")
+cat("   Total enlaces:", nrow(df_graf), "\n")
+cat("   Absolutas:", sum(df_graf$Tipo == "Absoluta", na.rm = TRUE), "\n")
+cat("   Relativas:", sum(df_graf$Tipo == "Relativa", na.rm = TRUE), "\n")
+cat("   Internos:", sum(df_graf$Destino == "Interno", na.rm = TRUE), "\n")
+cat("   Externos:", sum(df_graf$Destino == "Externo", na.rm = TRUE), "\n")
+```
+
+---
+
+## 3.2 Gráfico 1: Histograma de Frecuencias
+
+Histograma que muestra cuántas veces aparece cada enlace, separado por tipo de URL.
+
+```{r grafico1, fig.height=5}
+# === GRÁFICO 1: Histograma por tipo de URL ===
+
+g1 <- ggplot(df_graf, aes(x = Veces, fill = Tipo)) +
+  geom_histogram(binwidth = 1, position = "dodge", 
+                 color = "black", alpha = 0.7) +
+  scale_fill_manual(
+    values = c("Absoluta" = "#E74C3C", "Relativa" = "#3498DB"),
+    name = "Tipo de URL"
+  ) +
+  labs(
+    title = "Histograma de Frecuencia de Aparición de Enlaces",
+    subtitle = "Separado por URLs Absolutas vs Relativas",
+    x = "Número de veces que aparece el enlace",
+    y = "Cantidad de enlaces"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5),
+    legend.position = "bottom"
+  )
+
+print(g1)
+```
+
+---
+
+## 3.3 Gráfico 2: Barras Internos vs Externos
+
+Gráfico de barras mostrando la cantidad de enlaces internos (al dominio mediawiki.org) vs externos.
+
+```{r grafico2, fig.height=5}
+# === GRÁFICO 2: Barras Interno vs Externo ===
+
+# Preparar datos agregados
+datos_destino <- df_graf %>%
+  group_by(Destino) %>%
+  summarise(Cantidad = n(), .groups = "drop")
+
+g2 <- ggplot(datos_destino, aes(x = Destino, y = Cantidad, fill = Destino)) +
+  geom_bar(stat = "identity", color = "black", width = 0.6, alpha = 0.8) +
+  geom_text(aes(label = Cantidad), vjust = -0.5, size = 5, fontface = "bold") +
+  scale_fill_manual(
+    values = c("Interno" = "#27AE60", "Externo" = "#9B59B6")
+  ) +
+  labs(
+    title = "Distribución de Enlaces: Internos vs Externos",
+    subtitle = paste0("Dominio interno: ", DOMINIO_BASE),
+    x = "Tipo de Destino",
+    y = "Número de Enlaces"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5),
+    legend.position = "none"
+  ) +
+  ylim(0, max(datos_destino$Cantidad) * 1.15)
+
+print(g2)
+```
+
+---
+
+## 3.4 Gráfico 3: Tarta de Estados HTTP
+
+Gráfico de tarta (pie chart) mostrando el porcentaje de cada código de estado HTTP.
+
+```{r grafico3, fig.height=5}
+# === GRÁFICO 3: Pie Chart de Estados HTTP ===
+
+# Preparar datos de estados
+datos_estado <- df_graf %>%
+  filter(!is.na(Estado)) %>%
+  group_by(Estado) %>%
+  summarise(Cantidad = n(), .groups = "drop") %>%
+  mutate(
+    Porcentaje = round(Cantidad / sum(Cantidad) * 100, 1),
+    Etiqueta = paste0(Estado, "\n(", Porcentaje, "%)")
+  )
+
+g3 <- ggplot(datos_estado, aes(x = "", y = Cantidad, fill = as.factor(Estado))) +
+  geom_bar(stat = "identity", width = 1, color = "white") +
+  coord_polar(theta = "y") +
+  geom_text(
+    aes(label = Etiqueta),
+    position = position_stack(vjust = 0.5),
+    color = "white", size = 3.5, fontface = "bold"
+  ) +
+  scale_fill_brewer(palette = "Set2", name = "Código HTTP") +
+  labs(
+    title = "Distribución de Estados HTTP",
+    subtitle = "Porcentaje por código de respuesta"
+  ) +
+  theme_void(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5),
+    legend.position = "right"
+  )
+
+print(g3)
+```
+
+---
+
+## 3.5 Infografía Combinada
+
+Combinamos los tres gráficos en una única figura.
+
+```{r infografia, fig.width=14, fig.height=10}
+# === INFOGRAFÍA: Combinar todos los gráficos ===
+
+infografia <- grid.arrange(
+  g1,
+  arrangeGrob(g2, g3, ncol = 2),
+  nrow = 2,
+  heights = c(1, 1),
+  top = grid::textGrob(
+    "Infografía: Análisis de Enlaces - MediaWiki",
+    gp = grid::gpar(fontsize = 18, fontface = "bold", col = "#2C3E50")
+  )
+)
+```
+
+---
+
+## 3.6 Gráficos con R Base (Adicional)
+
+Para demostrar también el uso de gráficos base de R:
+
+```{r graficos-base, fig.width=12, fig.height=8}
+# === GRÁFICOS CON R BASE ===
+
+# Configurar layout 2x2
+par(mfrow = c(2, 2), mar = c(4, 4, 3, 2))
+
+# 1. Histograma
+hist(df_graf$Veces,
+     main = "Histograma de Frecuencias",
+     xlab = "Veces que aparece",
+     ylab = "Cantidad",
+     col = "steelblue",
+     border = "white",
+     breaks = 15)
+
+# 2. Barplot por tipo
+barplot(table(df_graf$Tipo),
+        main = "Enlaces por Tipo de URL",
+        xlab = "Tipo", ylab = "Cantidad",
+        col = c("#E74C3C", "#3498DB"),
+        border = "white")
+
+# 3. Barplot interno/externo
+barplot(table(df_graf$Destino),
+        main = "Internos vs Externos",
+        xlab = "Destino", ylab = "Cantidad",
+        col = c("#9B59B6", "#27AE60"),
+        border = "white")
+
+# 4. Pie chart de estados
+estados_tabla <- table(df_graf$Estado[!is.na(df_graf$Estado)])
+if (length(estados_tabla) > 0) {
+  pct <- round(estados_tabla / sum(estados_tabla) * 100, 1)
+  lbls <- paste0(names(estados_tabla), " (", pct, "%)")
+  pie(estados_tabla,
+      main = "Estados HTTP",
+      labels = lbls,
+      col = rainbow(length(estados_tabla)))
+}
+
+# Restaurar layout
+par(mfrow = c(1, 1))
+```
+
+---
+
+# 4. Conclusiones
+
+```{r conclusiones}
+cat("════════════════════════════════════════════════════════════\n")
+cat("                    RESUMEN FINAL                           \n")
+cat("════════════════════════════════════════════════════════════\n\n")
+
+cat("📌 PÁGINA ANALIZADA\n")
+cat("   URL:", URL_PAGINA, "\n")
+cat("   Título:", titulo, "\n\n")
+
+cat("📊 ESTADÍSTICAS\n")
+cat("   Total enlaces:", nrow(df_resultado), "\n")
+cat("   URLs únicas:", length(unique(df_resultado$URL[!is.na(df_resultado$URL)])), "\n")
+cat("   Absolutas:", sum(df_resultado$Tipo == "Absoluta", na.rm = TRUE), "\n")
+cat("   Relativas:", sum(df_resultado$Tipo == "Relativa", na.rm = TRUE), "\n")
+cat("   Internos:", sum(df_resultado$Externo == FALSE, na.rm = TRUE), "\n")
+cat("   Externos:", sum(df_resultado$Externo == TRUE, na.rm = TRUE), "\n\n")
+
+cat("🔗 ESTADOS HTTP\n")
+estados_resumen <- table(df_resultado$Estado, useNA = "ifany")
+for (i in seq_along(estados_resumen)) {
+  cat("   ", names(estados_resumen)[i], ":", estados_resumen[i], "\n")
+}
+
+cat("\n════════════════════════════════════════════════════════════\n")
+```
+
+---
+
+# 5. Información de Sesión
+
+```{r session}
+sessionInfo()
+```
